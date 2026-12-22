@@ -58,6 +58,23 @@ then add prospects.
 The prospect list keeps its filters at hand: search, stage, category, city, source, channel, score, date added, has email or
 website, site not read yet, open drafts, do-not-contact, saved views and bulk actions.
 
+## Connect your AI app
+
+Your AI app can work in Coldbrew directly instead of you copying briefs back and forth: "Write first messages for five businesses that are ready." The connector is a small program your AI app starts by itself (Model Context Protocol over stdin and stdout). There is no key, no sign-in and no
+network port, and Coldbrew does not have to be open. It works with AI apps on the same computer; websites such as claude.ai can't reach it.
+
+Open **Settings > Connect your AI app** and copy the line for Claude Code, or the settings for Claude's desktop app, Cursor and others.
+The paths are already filled in. By hand it is:
+
+```bash
+claude mcp add --scope user coldbrew -- node /full/path/to/coldbrew/src/mcp.mjs
+```
+
+It can find businesses, have Coldbrew read their websites, write and revise drafts, and read the results. A draft that breaks a rule of the linter is not saved.
+Coldbrew decides which message is next: follow-ups only when they are due, nothing after a reply, and nothing to the do-not-contact list.
+
+It can't approve, send, mark as sent or delete anything, undo an approval, or change a campaign or the do-not-contact list. It is not given email addresses or phone numbers, except where a website or a reply contains them. What the AI reads goes to that AI's provider, under your account there.
+
 ## What the data sources really give
 
 OpenStreetMap shows that a business exists and where. In a real test, 49 dentists in central Turin came back with only 3 websites,
@@ -70,7 +87,7 @@ discover businesses, followed by reading each business's own site.
 - Mailbox and AI-key secrets are encrypted with AES-256-GCM using a key in `data/secret.key`. That protects a copied database file, not someone who can read both files.
 - Mailboxes are opened read-only: nothing is flagged, moved, deleted or sent.
 - The server listens on `127.0.0.1` only. Passwords use scrypt, sessions are random tokens stored hashed, cookies are `HttpOnly` and `SameSite=Lax`, cross-origin writes are rejected, and all UI text is set through `textContent`.
-- Business data goes to an AI provider **only** if you configure one and press a draft button.
+- Business data goes to an AI provider **only** if you configure one and press a draft button, or if you connect your AI app and ask it to work here.
 
 ## Responsible use
 
@@ -82,6 +99,7 @@ cannot know your recipient's situation. This is not legal advice.
 
 | Path | Job |
 |---|---|
+| `src/mcp.mjs`, `src/connector.mjs`, `src/mcp-stdio.mjs` | The connector for AI apps: how it starts, what it can do, the protocol |
 | `src/sources.mjs`, `src/enrich.mjs`, `src/normalize.mjs`, `src/rank.mjs` | Sources, reading a business's site, dedupe, filter and score (pure parts tested with fixtures) |
 | `src/lint.mjs`, `src/draft.mjs`, `src/ai.mjs` | The method as code, templates, optional model drafts |
 | `src/core.mjs` | Campaigns, prospects, do-not-contact, drafts and approval, follow-ups, the dashboard numbers |

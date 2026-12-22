@@ -17,6 +17,7 @@ import { encrypt, decrypt } from "./secrets.mjs";
 import { checkInstagram, refreshInstagramToken, testInstagram } from "./instagram.mjs";
 import { buildDigest, sendWebhook, digestSettings } from "./digest.mjs";
 import { createScraper } from "./scrape.mjs";
+import { howToStart } from "./mcp-stdio.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, "..", "public");
@@ -39,36 +40,6 @@ export function createApp(db, { secureCookies = false, aiFetch = fetch, osmFetch
   const aiConfigFor = userId => { const raw = getSetting(userId, "ai"); if (!raw) return null; const k = getSetting(userId, "ai_key"); return { ...JSON.parse(raw), apiKey: k ? decrypt(k) : "" }; };
   const own = (table, userId, id) => db.prepare(`SELECT * FROM ${table} WHERE id = ? AND user_id = ?`).get(Number(id), userId);
 
-  // ---- prospect list with the filters the tracker needs
-  function prospectList(userId, q) {
-    const where = ["p.user_id = ?"], args = [userId], add = (sql, ...a) => { where.push(sql); args.push(...a); };
-    if (q.get("campaign")) add("p.campaign_id = ?", +q.get("campaign"));
-    if (q.get("status")) add("p.status = ?", q.get("status"));
-    if (q.get("channel")) add(q.get("channel") === "none" ? "p.channel = ''" : "p.channel = ?", ...(q.get("channel") === "none" ? [] : [q.get("channel")]));
-    if (q.get("source")) add("p.source = ?", q.get("source"));
-    if (q.get("category")) add("p.category = ?", q.get("category"));
-    if (q.get("city")) add("p.city = ?", q.get("city"));
-    if (q.get("minScore")) add("p.score >= ?", +q.get("minScore"));
-    if (q.get("hasEmail") === "1") add("p.emails_json != '[]'");
-    if (q.get("hasWebsite") === "1") add("p.website != ''");
-    if (q.get("enriched") === "1") add("p.enriched_at IS NOT NULL"); if (q.get("enriched") === "0") add("p.enriched_at IS NULL");
-    if (q.get("dnc") === "1") add("p.dnc = 1"); else if (q.get("dnc") !== "all") add("p.dnc = 0");
-    if (q.get("added")) { const d = q.get("added"); add(d === "old" ? "p.created_at < ?" : "p.created_at >= ?", new Date(Date.now() - (d === "old" ? 21 : +d) * 864e5).toISOString()); }
-    if (q.get("hasDraft") === "1") add("EXISTS (SELECT 1 FROM drafts d WHERE d.prospect_id = p.id AND d.status IN ('draft','approved'))");
-    if (q.get("q")) for (const t of q.get("q").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6)) add("(lower(p.name) LIKE ? OR lower(p.category) LIKE ? OR lower(p.city) LIKE ? OR lower(p.notes) LIKE ? OR lower(p.website) LIKE ? OR lower(p.emails_json) LIKE ?)", ...Array(6).fill(`%${t}%`));
-    const order = { score: "p.score DESC", added: "p.created_at DESC", name: "p.name COLLATE NOCASE ASC", updated: "p.updated_at DESC", status: "CASE p.status WHEN 'Replied' THEN 0 WHEN 'Meeting' THEN 1 WHEN 'Contacted' THEN 2 WHEN 'Approved' THEN 3 WHEN 'Drafted' THEN 4 WHEN 'Found' THEN 5 ELSE 6 END, p.score DESC" }[q.get("sort")] || "p.score DESC";
-    const limit = Math.min(Math.max(+q.get("limit") || 50, 1), 200), offset = Math.max(+q.get("offset") || 0, 0), w = where.join(" AND ");
-    const rows = db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM facts f WHERE f.prospect_id = p.id) AS n_facts, (SELECT MAX(step) FROM drafts d WHERE d.prospect_id = p.id AND d.status = 'sent') AS last_step,
-      (SELECT COUNT(*) FROM drafts d WHERE d.prospect_id = p.id AND d.status IN ('draft','approved')) AS open_drafts FROM prospects p WHERE ${w} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, limit, offset);
-    const total = db.prepare(`SELECT COUNT(*) n FROM prospects p WHERE ${w}`).get(...args).n;
-    const f = (col) => db.prepare(`SELECT ${col} AS v, COUNT(*) n FROM prospects p WHERE p.user_id = ? ${q.get("campaign") ? "AND p.campaign_id = ?" : ""} AND ${col} != '' GROUP BY 1 ORDER BY n DESC LIMIT 40`).all(userId, ...(q.get("campaign") ? [+q.get("campaign")] : []));
-    return { total, prospects: rows.map(core.prospectRow), facets: { status: f("p.status"), channel: f("p.channel"), source: f("p.source"), category: f("p.category"), city: f("p.city") } };
-  }
-  const detail = (userId, id) => {
-    const p = core.getProspect(db, userId, id); if (!p) return null;
-    return { ...p, facts: core.factsOf(db, p.id), drafts: db.prepare("SELECT * FROM drafts WHERE prospect_id = ? ORDER BY step, id").all(p.id).map(core.draftRow),
-      messages: db.prepare("SELECT ext_id, dir, platform, text, ts, intent FROM messages WHERE prospect_id = ? ORDER BY ts").all(p.id), events: db.prepare("SELECT kind, detail, at FROM events WHERE prospect_id = ? ORDER BY id DESC LIMIT 30").all(p.id) };
-  };
   const mailState = userId => {
     const r = db.prepare("SELECT * FROM mail_accounts WHERE user_id = ?").get(userId), providers = Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, { host: v.host, port: v.port, secure: v.secure, help: v.help }]));
     if (!r) return { configured: false, providers };
@@ -131,7 +102,7 @@ export function createApp(db, { secureCookies = false, aiFetch = fetch, osmFetch
     }
 
     // ---- prospects
-    if (p === "/api/prospects" && method === "GET") return sendJson(res, 200, prospectList(uid, url.searchParams));
+    if (p === "/api/prospects" && method === "GET") return sendJson(res, 200, core.prospectList(db, uid, url.searchParams));
     if (p === "/api/prospects/bulk" && method === "POST") {
       const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Number.isInteger).slice(0, 500); let n = 0;
       if (body.action === "status") { if (!core.STATUSES.includes(body.status)) throw auth.httpErr(400, "Unknown status."); for (const id of ids) n += Number(db.prepare("UPDATE prospects SET status = ?, updated_at = ? WHERE id = ? AND user_id = ? AND dnc = 0").run(body.status, now(), id, uid).changes); }
@@ -141,7 +112,7 @@ export function createApp(db, { secureCookies = false, aiFetch = fetch, osmFetch
       return sendJson(res, 200, { updated: n });
     }
     if ((m = p.match(/^\/api\/prospects\/(\d+)$/))) {
-      const d = detail(uid, m[1]); if (!d) throw auth.httpErr(404, "Prospect not found.");
+      const d = core.detail(db, uid, m[1]); if (!d) throw auth.httpErr(404, "Prospect not found.");
       if (method === "GET") return sendJson(res, 200, d);
       if (method === "PATCH") {
         const set = [], a = [];
@@ -150,7 +121,7 @@ export function createApp(db, { secureCookies = false, aiFetch = fetch, osmFetch
         for (const [k, n] of Object.entries({ name: 160, category: 100, website: 300, address: 240, city: 80 })) if (k in body) { set.push(`${k} = ?`); a.push(cap(body[k], n)); }
         if ("emails" in body && Array.isArray(body.emails)) { set.push("emails_json = ?"); a.push(JSON.stringify(body.emails.map(e => cap(e, 200).toLowerCase()).filter(e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)).slice(0, 5))); }
         if (set.length) db.prepare(`UPDATE prospects SET ${set.join(", ")}, updated_at = ? WHERE id = ?`).run(...a, now(), d.id);
-        return sendJson(res, 200, detail(uid, d.id));
+        return sendJson(res, 200, core.detail(db, uid, d.id));
       }
       if (method === "DELETE") { db.prepare("DELETE FROM prospects WHERE id = ?").run(d.id); return sendJson(res, 200, { ok: true }); }
     }
@@ -203,6 +174,7 @@ export function createApp(db, { secureCookies = false, aiFetch = fetch, osmFetch
 
     // ---- dashboard, saved views
     if (p === "/api/insights" && method === "GET") return sendJson(res, 200, core.insights(db, uid, { campaignId: +url.searchParams.get("campaign") || null, days: Math.min(Math.max(+url.searchParams.get("days") || 30, 7), 180) }));
+    if (p === "/api/connector" && method === "GET") return sendJson(res, 200, howToStart(path.join(here, "mcp.mjs"), db, { account: user.email, resolve: path.resolve }));
     if (p === "/api/views" && method === "GET") return sendJson(res, 200, { views: J(getSetting(uid, "views"), {}) });
     if (p === "/api/views" && method === "PUT") {
       const views = {}; for (const [k, v] of Object.entries(body.views || {}).slice(0, 30)) if (v && typeof v === "object") views[cap(k, 60)] = v;
