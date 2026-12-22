@@ -6,7 +6,9 @@ import { openDb } from "./db.mjs";
 import { httpErr } from "./auth.mjs";
 import { pickAccount, serve } from "./mcp-stdio.mjs";
 import { INSTRUCTIONS, tools } from "./connector.mjs";
+import { trustRootsOnly } from "./certs.mjs";
 
+trustRootsOnly();
 const arg = k => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
 const file = arg("--db") && path.resolve(arg("--db"));
 process.chdir(path.join(path.dirname(fileURLToPath(import.meta.url)), "..")); // the AI app starts us from its own folder

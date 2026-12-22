@@ -70,7 +70,7 @@ The paths are already filled in. By hand it is:
 claude mcp add --scope user coldbrew -- node /full/path/to/coldbrew/src/mcp.mjs
 ```
 
-It can find businesses, have Coldbrew read their websites, write and revise drafts, and read the results. A draft that breaks a rule of the linter is not saved.
+It can search OpenStreetMap for new businesses and add them to a campaign you made, look through the ones you have, have Coldbrew read their websites, write and revise drafts, and read the results. A draft that breaks a rule of the linter is not saved.
 Coldbrew decides which message is next: follow-ups only when they are due, nothing after a reply, and nothing to the do-not-contact list.
 
 It can't approve, send, mark as sent or delete anything, undo an approval, or change a campaign or the do-not-contact list. It is not given email addresses or phone numbers, except where a website or a reply contains them. What the AI reads goes to that AI's provider, under your account there.

@@ -38,17 +38,19 @@ export function parseOsm(raw, categoryLabel = "") {
       hours: t.opening_hours || "" };
   });
 }
-const MIRRORS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+// private.coffee (once overpass.kumi.systems) welcomes any project; the main server is meant for the OpenStreetMap community, so it is only the fallback
+const MIRRORS = ["https://overpass.private.coffee/api/interpreter", "https://overpass-api.de/api/interpreter"];
 export async function fetchOsm(category, place, fetchImpl = fetch) {
-  const q = buildOsmQuery(category, place); let last;
+  const q = buildOsmQuery(category, place), why = [];
   for (const url of MIRRORS) {
     try {
       const r = await fetchImpl(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "Coldbrew/0.1 (+https://github.com/ahmedmetered/coldbrew)" }, body: "data=" + encodeURIComponent(q), signal: AbortSignal.timeout(75000) });
-      if (!r.ok) throw new Error(`Overpass answered ${r.status}`);
-      return parseOsm(await r.json(), String(category).toLowerCase());
-    } catch (e) { last = e; }
+      if (!r.ok) throw new Error(`answered ${r.status}`);
+      const raw = await r.json().catch(() => { throw new Error("answered with an error page"); }); // it says 200 even when its database is down
+      return parseOsm(raw, String(category).toLowerCase());
+    } catch (e) { why.push(`${new URL(url).host} ${e.name === "TimeoutError" ? "took too long" : e.cause?.code || e.message}`); }
   }
-  throw new Error(`OpenStreetMap is not answering right now (${last?.message}). Try again in a minute.`);
+  throw new Error(`OpenStreetMap is not answering right now (${why.join("; ")}). Its free servers are often busy: try again in a few minutes.`);
 }
 
 // ---------- CSV (generic, and the Google Maps scraper's output) ----------

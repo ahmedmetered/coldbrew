@@ -5,10 +5,12 @@ import { httpErr } from "./auth.mjs";
 import * as core from "./core.mjs";
 import { observationCandidates, briefText } from "./draft.mjs";
 import { lintDraft } from "./lint.mjs";
+import { OSM_CATEGORIES } from "./sources.mjs";
 
 export const INSTRUCTIONS = `Coldbrew is the person's own outreach app, running on their computer. It finds local businesses, holds every message for the person's approval, and never sends anything.
 
 - To write a message, call prepare_message first: it returns the facts, the limits and the rules. Then call save_draft. Coldbrew checks the draft and says what to fix; nothing that breaks a rule is saved.
+- find_businesses looks through what is already in Coldbrew. To add new ones from the map, call search_map with one of their campaigns, one town at a time.
 - If there are no facts about a business, call read_website. If there still are none, say so and move on. Never guess.
 - You can't approve or send. The person reads each draft in Coldbrew, approves it, and sends it from their own mail or Instagram.
 - A business on the do-not-contact list stays there. Never look for a way to write to it.
@@ -29,7 +31,8 @@ const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false 
 const DAY = s => String(s || "").slice(0, 10) || null;
 const problems = (lint, severity) => lint.issues.filter(i => i.severity === severity).map(i => i.text);
 
-export function tools(db, whose, { siteFetch = fetch } = {}) {
+export function tools(db, whose, { siteFetch = fetch, osmFetch = fetch } = {}) {
+  let searching = false;
   const T = (name, title, description, inputSchema, annotations, run) => ({ name, title, description, inputSchema, annotations: { title, ...annotations }, run: a => run(whose(), a) });
   const prospect = (uid, id) => { const p = core.getProspect(db, uid, id); if (!p) throw httpErr(404, "There is no business with that number. find_businesses lists them."); return p; };
   const writable = p => { if (p.dnc) throw httpErr(409, `${p.name} is on the do-not-contact list. Don't write to them.`); return p; };
@@ -67,6 +70,16 @@ export function tools(db, whose, { siteFetch = fetch } = {}) {
         const want = Math.min(Math.max(a.limit || 15, 1), 50); let rows = [], total = 0;
         for (let offset = 0; ; offset += 200) { q.set("offset", offset); const r = core.prospectList(db, uid, q); const hit = r.prospects.filter(p => a.show !== "ready_to_write" || (p.n_facts > 0 && !p.open_drafts)); total += hit.length; rows.push(...hit); if (offset + 200 >= r.total) break; }
         return { total, businesses: rows.slice(0, want).map(p => ({ business_id: p.id, name: p.name, category: p.category, city: p.city, score: p.score, status: p.status, reach_by: p.channel || "no contact found", facts: p.n_facts, open_drafts: p.open_drafts })) };
+      }),
+    T("search_map", "Search the map for new businesses", "Searches OpenStreetMap for one kind of business in one town and adds the new ones to a campaign. The campaign's own filters apply, and the do-not-contact list is respected. Many entries have no website or contact. It can take a minute.",
+      obj({ campaign_id: N("From overview: the campaign to add them to"), category: S("The kind of business. It should be what the campaign is looking for", { enum: Object.keys(OSM_CATEGORIES) }), town: S("One town, by its local name, such as Monza or Torino", { maxLength: 80 }) }, ["campaign_id", "category", "town"]), { ...WRITE, openWorldHint: true }, async (uid, a) => {
+        const c = campaignOf(uid, a.campaign_id), town = a.town.trim(); if (!town) throw httpErr(400, "Name a town.");
+        if (searching) throw httpErr(409, "A search is already running. Wait for it, then search the next town.");
+        searching = true;
+        try {
+          const r = await core.runOsmSweep(db, uid, c.id, { category: a.category, places: [town] }, osmFetch); if (r.errors.length) throw httpErr(502, r.errors[0]);
+          return { campaign: c.name, found: r.found, added: r.added, already_there: r.merged, left_out_by_the_campaign_filters: r.filtered, on_the_do_not_contact_list: r.suppressed, ...(r.found ? {} : { note: "Nothing found. Check the town's local spelling; the map may also have no such businesses there." }) };
+        } finally { searching = false; }
       }),
     T("read_business", "Read about a business", "One business: the facts from its own website with where each came from, the messages so far, and its replies.", obj({ business_id: N("From find_businesses") }, ["business_id"]), READ, (uid, a) => {
       prospect(uid, a.business_id); const d = core.detail(db, uid, a.business_id);
