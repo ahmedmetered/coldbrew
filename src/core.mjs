@@ -35,6 +35,14 @@ export function cleanFilters(f = {}) { return { keep: cap(f.keep, 300), drop: ca
 export const campaignRow = r => r && ({ ...r, persona: J(r.persona_json, {}), filters: J(r.filters_json, {}) });
 export const getCampaign = (db, userId, id) => campaignRow(db.prepare("SELECT * FROM campaigns WHERE id = ? AND user_id = ?").get(Number(id), userId));
 
+export function updateCampaign(db, userId, id, b) {
+  const c = getCampaign(db, userId, id); if (!c) throw err(404, "Campaign not found.");
+  db.prepare("UPDATE campaigns SET name = ?, vertical = ?, place = ?, language = ?, status = ?, persona_json = ?, filters_json = ?, updated_at = ? WHERE id = ?")
+    .run(cap(b.name ?? c.name, 120), cap(b.vertical ?? c.vertical, 120), cap(b.place ?? c.place, 160), b.language === undefined ? c.language : ["it", "en"].includes(b.language) ? b.language : "en", ["active", "paused", "done"].includes(b.status) ? b.status : c.status,
+      JSON.stringify(b.persona === undefined ? c.persona : cleanPersona(b.persona)), JSON.stringify(b.filters === undefined ? c.filters : cleanFilters(b.filters)), now(), c.id);
+  return getCampaign(db, userId, c.id);
+}
+
 // ---------- the do-not-contact list ----------
 export function suppress(db, userId, kind, value, reason = "") {
   value = String(value || "").trim().toLowerCase(); if (!value) return;
@@ -56,10 +64,20 @@ export function setDoNotContact(db, userId, prospectId, reason = "asked not to b
   db.prepare("UPDATE prospects SET dnc = 1, dnc_reason = ?, status = 'Lost', score = 0, updated_at = ? WHERE id = ? AND user_id = ?").run(cap(reason, 200), now(), p.id, userId);
   const open = db.prepare("UPDATE drafts SET status = 'discarded', updated_at = ? WHERE prospect_id = ? AND user_id = ? AND status IN ('draft','approved')").run(now(), p.id, userId).changes;
   event(db, userId, "do_not_contact", `${reason}${open ? `; ${open} open draft(s) discarded` : ""}`, p.id);
+  // the same business in another campaign is the same business
+  for (const r of db.prepare("SELECT * FROM prospects WHERE user_id = ? AND id != ? AND dnc = 0").all(userId, p.id)) excludeIfListed(db, userId, prospectRow(r));
+}
+// put a business on hold when its email, website or phone is on the list
+function excludeIfListed(db, userId, p) {
+  const why = p.dnc ? "" : suppressedBy(db, userId, p); if (!why) return;
+  db.prepare("UPDATE prospects SET dnc = 1, dnc_reason = ?, status = 'Lost', score = 0, updated_at = ? WHERE id = ?").run(cap(why, 200), now(), p.id);
+  db.prepare("UPDATE drafts SET status = 'discarded', updated_at = ? WHERE prospect_id = ? AND status IN ('draft','approved')").run(now(), p.id);
+  event(db, userId, "do_not_contact", why, p.id);
 }
 export function allowContactAgain(db, userId, prospectId) {
   const p = getProspect(db, userId, prospectId); if (!p) throw err(404, "Prospect not found.");
   for (const e of p.emails) db.prepare("DELETE FROM suppressions WHERE user_id = ? AND kind = 'email' AND value = ?").run(userId, e.toLowerCase());
+  const off = db.prepare("DELETE FROM suppressions WHERE user_id = ? AND kind = ? AND value = ?"), dom = domainOf(p.website); if (dom) off.run(userId, "domain", dom); for (const ph of p.phones) off.run(userId, "phone", normPhone(ph)); // or the next reading of its website would put it back
   db.prepare("UPDATE prospects SET dnc = 0, dnc_reason = '', status = 'Found', updated_at = ? WHERE id = ? AND user_id = ?").run(now(), p.id, userId);
   event(db, userId, "contact_allowed_again", "removed from the do-not-contact list by you", p.id);
 }
@@ -68,6 +86,18 @@ export function allowContactAgain(db, userId, prospectId) {
 export const prospectRow = r => r && ({ ...r, emails: J(r.emails_json, []), phones: J(r.phones_json, []), socials: J(r.socials_json, {}), dnc: !!r.dnc });
 export const getProspect = (db, userId, id) => prospectRow(db.prepare("SELECT * FROM prospects WHERE id = ? AND user_id = ?").get(Number(id), userId));
 export const factsOf = (db, prospectId) => db.prepare("SELECT kind, text, source_url, fetched_at FROM facts WHERE prospect_id = ? ORDER BY id").all(prospectId);
+
+export function updateProspect(db, userId, id, b) {
+  const p = getProspect(db, userId, id); if (!p) throw err(404, "Prospect not found.");
+  const set = [], a = [], put = (k, v) => { set.push(`${k} = ?`); a.push(v); };
+  if ("status" in b) { if (!STATUSES.includes(b.status)) throw err(400, "Unknown status."); if (p.dnc) throw err(409, "On the do-not-contact list."); put("status", b.status); }
+  if ("notes" in b) put("notes", cap(b.notes, 4000));
+  for (const [k, n] of Object.entries({ name: 160, category: 100, website: 300, address: 240, city: 80 })) if (k in b) put(k, cap(b[k], n));
+  if (Array.isArray(b.emails)) { const emails = [...new Set(b.emails.map(e => cap(e, 200).trim().toLowerCase()).filter(e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)))].slice(0, 5); put("emails_json", JSON.stringify(emails)); put("channel", channelFor({ ...p, emails })); }
+  if (set.length) db.prepare(`UPDATE prospects SET ${set.join(", ")}, updated_at = ? WHERE id = ?`).run(...a, now(), p.id);
+  if ("website" in b || Array.isArray(b.emails)) excludeIfListed(db, userId, getProspect(db, userId, p.id));
+  return getProspect(db, userId, p.id);
+}
 
 // add what a source found: dedupe inside the campaign, merge what we learn, check the do-not-contact list, score
 export function addProspects(db, userId, campaignId, list, { applyFilter = true } = {}) {
@@ -177,6 +207,8 @@ function lintFor(db, userId, prospect, d) {
   const c = db.prepare("SELECT persona_json FROM campaigns WHERE id = ?").get(prospect.campaign_id);
   return lintDraft({ subject: d.subject, body: d.body, step: d.step, persona: J(c?.persona_json, {}), facts: factsOf(db, prospect.id), prospect });
 }
+/** Checks a saved draft again, against the campaign and facts as they are now. */
+export const lintStored = (db, userId, d) => lintFor(db, userId, getProspect(db, userId, d.prospect_id), d);
 export function createDraft(db, userId, b) {
   const p = getProspect(db, userId, b.prospectId); if (!p) throw err(404, "Prospect not found.");
   if (p.dnc) throw err(409, `${p.name} is on your do-not-contact list${p.dnc_reason ? ` (${p.dnc_reason})` : ""}. No draft can be written for them.`);
@@ -268,4 +300,11 @@ export function insights(db, userId, { campaignId = null, days = 30 } = {}) {
     medianDaysToReply: gaps.length ? Math.round(gaps.sort((x, y) => x - y)[Math.floor(gaps.length / 2)] * 10) / 10 : null, byStep: group(s => `message ${s.step}`), byAngle: group(s => s.angle), byCategory: group(s => s.category),
     byCampaign: group(s => `#${s.campaign_id}`), hist, intents, sources, scoreBands, channels, dnc: db.prepare(`SELECT COUNT(*) n FROM prospects p WHERE p.user_id = ? ${w} AND p.dnc = 1`).get(...a).n,
     outbox: { draft: db.prepare(`SELECT COUNT(*) n FROM drafts d JOIN prospects p ON p.id = d.prospect_id WHERE d.user_id = ? ${w} AND d.status = 'draft'`).get(...a).n, approved: db.prepare(`SELECT COUNT(*) n FROM drafts d JOIN prospects p ON p.id = d.prospect_id WHERE d.user_id = ? ${w} AND d.status = 'approved'`).get(...a).n }, followUps: followUpsDue(db, userId).length };
+}
+
+// everything a person has in Coldbrew, without passwords, tokens or keys
+export function exportData(db, userId) {
+  const all = t => db.prepare(`SELECT * FROM ${t} WHERE user_id = ?`).all(userId);
+  return { exported_at: now(), campaigns: all("campaigns"), prospects: all("prospects"), facts: db.prepare("SELECT f.* FROM facts f JOIN prospects p ON p.id = f.prospect_id WHERE p.user_id = ?").all(userId), drafts: all("drafts"),
+    messages: db.prepare("SELECT m.* FROM messages m JOIN prospects p ON p.id = m.prospect_id WHERE p.user_id = ?").all(userId), suppressions: all("suppressions"), events: all("events") };
 }

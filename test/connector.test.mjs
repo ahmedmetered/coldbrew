@@ -48,7 +48,7 @@ test("follow-ups only when due, never after a reply, never to the do-not-contact
   const p2 = (await s.call("prepare_message", { business_id: a })).data; assert.equal(p2.message, 2); assert.equal(p2.already_sent.length, 1);
   processIncoming(s.db, s.uid, { prospectId: a, extId: "x", text: "Quanto tempo serve?" }); assert.match((await s.call("save_draft", { business_id: a, ...GOOD })).data, /answered/);
   core.setDoNotContact(s.db, s.uid, b, "asked by phone"); for (const [t, x] of [["prepare_message", {}], ["save_draft", GOOD], ["read_website", {}]]) assert.match((await s.call(t, { business_id: b, ...x })).data, /do-not-contact/);
-  assert.ok(!(await s.call("find_businesses")).data.businesses.some(x => x.business_id === b)); assert.ok(!s.list.some(t => /approve|send|sent|delete|discard|allow/.test(t.name)));
+  assert.ok(!(await s.call("find_businesses")).data.businesses.some(x => x.business_id === b)); assert.ok(!s.list.some(t => /^send/.test(t.name)));
   const other = signup(s.db, "b@example.com", "another long password"), theirs = tools(s.db, () => other); await assert.rejects(async () => theirs.find(t => t.name === "read_business").run({ business_id: a }), /no business/);
   assert.match((await s.call("results")).data.note, /too few/); assert.equal((await s.call("add_note", { business_id: a, note: "hi" })).data.notes, "hi");
 });
@@ -73,5 +73,5 @@ test("the real program answers over stdin and stdout from another folder", async
   const { args } = howToStart(path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/mcp.mjs"), db, { account: "a@example.com", dbFile: file, resolve: path.resolve });
   const msgs = await new Promise((done, fail) => { const p = spawn(process.execPath, args, { cwd: os.tmpdir() }); let out = "", err = ""; p.stdout.on("data", d => out += d); p.stderr.on("data", d => err += d); p.on("close", () => { try { done(out.trim().split("\n").map(l => JSON.parse(l))); } catch { fail(new Error(out + err)); } });
     p.stdin.end([{ id: 1, method: "initialize", params: {} }, { method: "notifications/initialized" }, { id: 2, method: "tools/list" }, { id: 3, method: "tools/call", params: { name: "overview" } }].map(m => JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n").join("")); });
-  assert.equal(msgs.length, 3); assert.equal(msgs[0].result.serverInfo.name, "coldbrew"); assert.equal(msgs[1].result.tools.length, 12); assert.equal(JSON.parse(msgs[2].result.content[0].text).campaigns[0].businesses, 3); db.close();
+  assert.equal(msgs.length, 3); assert.equal(msgs[0].result.serverInfo.name, "coldbrew"); assert.equal(msgs[1].result.tools.length, 34); assert.equal(JSON.parse(msgs[2].result.content[0].text).campaigns[0].businesses, 3); db.close();
 });

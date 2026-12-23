@@ -76,11 +76,7 @@ export function createApp(db, { secureCookies = false, aiFetch = fetch, osmFetch
       const c = core.getCampaign(db, uid, m[1]); if (!c) throw auth.httpErr(404, "Campaign not found.");
       if (method === "GET") return sendJson(res, 200, c);
       if (method === "PATCH") {
-        const next = { name: body.name ?? c.name, vertical: body.vertical ?? c.vertical, place: body.place ?? c.place, language: body.language ?? c.language, status: ["active", "paused", "done"].includes(body.status) ? body.status : c.status,
-          persona: "persona" in body ? core.cleanPersona(body.persona) : c.persona, filters: "filters" in body ? core.cleanFilters(body.filters) : c.filters };
-        db.prepare("UPDATE campaigns SET name = ?, vertical = ?, place = ?, language = ?, status = ?, persona_json = ?, filters_json = ?, updated_at = ? WHERE id = ?")
-          .run(cap(next.name, 120), cap(next.vertical, 120), cap(next.place, 160), ["it", "en"].includes(next.language) ? next.language : "en", next.status, JSON.stringify(next.persona), JSON.stringify(next.filters), now(), c.id);
-        return sendJson(res, 200, core.getCampaign(db, uid, c.id));
+        return sendJson(res, 200, core.updateCampaign(db, uid, c.id, body));
       }
       if (method === "DELETE") { db.prepare("DELETE FROM campaigns WHERE id = ?").run(c.id); return sendJson(res, 200, { ok: true }); }
     }
@@ -115,12 +111,7 @@ export function createApp(db, { secureCookies = false, aiFetch = fetch, osmFetch
       const d = core.detail(db, uid, m[1]); if (!d) throw auth.httpErr(404, "Prospect not found.");
       if (method === "GET") return sendJson(res, 200, d);
       if (method === "PATCH") {
-        const set = [], a = [];
-        if ("status" in body) { if (!core.STATUSES.includes(body.status)) throw auth.httpErr(400, "Unknown status."); if (d.dnc) throw auth.httpErr(409, "On the do-not-contact list."); set.push("status = ?"); a.push(body.status); }
-        if ("notes" in body) { set.push("notes = ?"); a.push(cap(body.notes, 4000)); }
-        for (const [k, n] of Object.entries({ name: 160, category: 100, website: 300, address: 240, city: 80 })) if (k in body) { set.push(`${k} = ?`); a.push(cap(body[k], n)); }
-        if ("emails" in body && Array.isArray(body.emails)) { set.push("emails_json = ?"); a.push(JSON.stringify(body.emails.map(e => cap(e, 200).toLowerCase()).filter(e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)).slice(0, 5))); }
-        if (set.length) db.prepare(`UPDATE prospects SET ${set.join(", ")}, updated_at = ? WHERE id = ?`).run(...a, now(), d.id);
+        core.updateProspect(db, uid, d.id, body);
         return sendJson(res, 200, core.detail(db, uid, d.id));
       }
       if (method === "DELETE") { db.prepare("DELETE FROM prospects WHERE id = ?").run(d.id); return sendJson(res, 200, { ok: true }); }
@@ -250,8 +241,7 @@ export function createApp(db, { secureCookies = false, aiFetch = fetch, osmFetch
     }
     if (p === "/api/ai/models" && method === "GET") { try { return sendJson(res, 200, { models: await ollamaModels(url.searchParams.get("baseUrl") || undefined) }); } catch { throw auth.httpErr(502, "Could not reach Ollama. Is it running?"); } }
     if (p === "/api/export" && method === "GET") {
-      const out = { exported_at: now(), campaigns: db.prepare("SELECT * FROM campaigns WHERE user_id = ?").all(uid), prospects: db.prepare("SELECT * FROM prospects WHERE user_id = ?").all(uid), drafts: db.prepare("SELECT * FROM drafts WHERE user_id = ?").all(uid),
-        messages: db.prepare("SELECT m.* FROM messages m JOIN prospects p ON p.id = m.prospect_id WHERE p.user_id = ?").all(uid), suppressions: db.prepare("SELECT * FROM suppressions WHERE user_id = ?").all(uid), events: db.prepare("SELECT * FROM events WHERE user_id = ?").all(uid) };
+      const out = core.exportData(db, uid);
       return sendJson(res, 200, out, { "content-disposition": 'attachment; filename="coldbrew-data.json"' });
     }
     if (p === "/api/account/delete" && method === "POST") {

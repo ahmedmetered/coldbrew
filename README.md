@@ -70,10 +70,15 @@ The paths are already filled in. By hand it is:
 claude mcp add --scope user coldbrew -- node /full/path/to/coldbrew/src/mcp.mjs
 ```
 
-It can search OpenStreetMap for new businesses and add them to a campaign you made, look through the ones you have, have Coldbrew read their websites, write and revise drafts, and read the results. A draft that breaks a rule of the linter is not saved.
-Coldbrew decides which message is next: follow-ups only when they are due, nothing after a reply, and nothing to the do-not-contact list.
+What you can do from chat:
 
-It can't approve, send, mark as sent or delete anything, undo an approval, or change a campaign or the do-not-contact list. It is not given email addresses or phone numbers, except where a website or a reply contains them. What the AI reads goes to that AI's provider, under your account there.
+- **Find and sort:** search the map, add businesses, import a CSV, run the Google Maps scraper, read websites, correct details, change statuses.
+- **Write:** drafts and revisions. A draft that breaks a rule of the linter is not saved. Coldbrew decides which message is next: follow-ups only when they are due, nothing after a reply, and nothing to the do-not-contact list.
+- **Approve and send:** you read the full messages in the chat and say yes. The approval only fits exactly the text you were shown. Coldbrew then gives you each message with its address; you send it yourself and say so.
+- **Run it:** campaigns, the do-not-contact list, replies, the digest, results and a full export. Deleting takes a second, confirmed call.
+
+The approval in chat depends on your AI app showing you the messages, so read them there or approve in the Outbox instead. What stays in the app: passwords, tokens and AI keys, the digest's address, switching off the opt-out rule, and deleting the account. A business that asked to stop can't be taken off the do-not-contact list from chat.
+Coldbrew never sends anything. What the AI reads, including the address of a message you approved, goes to that AI's provider, under your account there.
 
 ## What the data sources really give
 
@@ -99,7 +104,7 @@ cannot know your recipient's situation. This is not legal advice.
 
 | Path | Job |
 |---|---|
-| `src/mcp.mjs`, `src/connector.mjs`, `src/mcp-stdio.mjs` | The connector for AI apps: how it starts, what it can do, the protocol |
+| `src/mcp.mjs`, `src/connector.mjs`, `src/connector-manage.mjs`, `src/mcp-stdio.mjs` | The connector for AI apps: how it starts, finding and writing, running the rest, the protocol |
 | `src/sources.mjs`, `src/enrich.mjs`, `src/normalize.mjs`, `src/rank.mjs` | Sources, reading a business's site, dedupe, filter and score (pure parts tested with fixtures) |
 | `src/lint.mjs`, `src/draft.mjs`, `src/ai.mjs` | The method as code, templates, optional model drafts |
 | `src/core.mjs` | Campaigns, prospects, do-not-contact, drafts and approval, follow-ups, the dashboard numbers |
